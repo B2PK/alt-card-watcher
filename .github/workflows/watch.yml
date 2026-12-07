@@ -1,0 +1,30 @@
+name: Check Alt Listings
+
+on:
+  schedule:
+    - cron: '*/5 13-23 * * *'
+    - cron: '*/5 0-3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  check-cards:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+      - run: pip install requests
+      - name: Run Alt watcher
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: python alt_watcher.py
+      - name: Save seen cards
+        run: |
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Action"
+          git add seen_cards.json
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Update seen cards" && git push)
