@@ -10,10 +10,6 @@ ONLY_HOLOS = True          # Ensures the card is actually a Holo
 TARGET_CARDS = []          # Optional: e.g. ["snorlax", "charizard"] (leave [] for ALL cards)
 MAX_PRICE = None           # Optional: e.g. 500 to ignore cards over $500 (leave None for no limit)
 
-# Backup key if auto-fetch doesn't find one in JS bundles
-FALLBACK_API_KEY = "NzhqV3Z6cjJxUUtkQUZiYTVmdFh1Zjg2UitiUGJ3ellKVkFVeElzUzVxbz03RnJCeyJleHBpcmVzX2F0IjogMTc5NjYyMDE5OCwgImNvbGxlY3Rpb24iOiAicHJvZHVjdGlvbl91bml2ZXJzYWxfc2VhcmNoIiwgInNlYXJjaF9jdXRvZmZfbXMiOiA0MDAwLCAibGltaXRfaGl0cyI6IDUwMDAsICJ1c2VfY2FjaGUiOiB0cnVlLCAiZXhoYXVzdGl2ZV9zZWFyY2giOiBmYWxzZX0="
-
-# Build host dynamically so nothing gets truncated on copy-paste
 SUBDOMAIN = "wxekubhryv1o2869p" + ".a1."
 DOMAIN = "typesense" + ".net"
 ENDPOINT = "/multi_" + "search"
@@ -28,23 +24,63 @@ BROWSER_HEADERS = {
     "Referer": "https://alt.xyz",
 }
 
+SEARCH_CONFIG_QUERY = """
+query SearchServiceConfig {
+  serviceConfig {
+    search {
+      universalSearch {
+        clientConfig {
+          apiKey
+        }
+        collectionName
+      }
+    }
+  }
+}
+"""
+
 def get_fresh_typesense_key():
-    """Checks Alt's browse page and JS chunks for a fresh public Typesense search key."""
+    """Fetches a fresh public Typesense apiKey via Alt's GraphQL API or SSR HTML."""
+    # Method 1: Query Alt's public GraphQL endpoint directly
+    for gql_url in ["https://alt.xyz", "https://alt.xyz"]:
+        try:
+            r = requests.post(
+                gql_url,
+                headers={**BROWSER_HEADERS, "Content-Type": "application/json"},
+                json={"operationName": "SearchServiceConfig", "variables": {}, "query": SEARCH_CONFIG_QUERY},
+                timeout=10,
+            )
+            if r.status_code == 200:
+                key = (
+                    r.json()
+                    .get("data", {})
+                    .get("serviceConfig", {})
+                    .get("search", {})
+                    .get("universalSearch", {})
+                    .get("clientConfig", {})
+                    .get("apiKey")
+                )
+                if key:
+                    print("Fetched fresh Typesense key via GraphQL.")
+                    return key
+        except Exception:
+            pass
+
+    # Method 2: Extract SSR-embedded "apiKey" from Alt's browse page HTML
     try:
         resp = requests.get("https://alt.xyz", headers=BROWSER_HEADERS, timeout=15)
-        match = re.search(r'x-typesense-api-key["\']?\s*[:=]\s*["\']([A-Za-z0-9+/=%]+)["\']', resp.text)
+        # Match "apiKey":"..." near production_universal_search (handles escaped or unescaped quotes)
+        match = re.search(
+            r'apiKey\\?["\']\s*:\s*\\?["\']([A-Za-z0-9+/=%]{40,})\\?["\']',
+            resp.text,
+        )
         if match:
+            print("Fetched fresh Typesense key via SSR HTML.")
             return match.group(1)
-
-        scripts = re.findall(r'src=["\'](/_next/static/[^"\']+\.js)["\']', resp.text)
-        for script_path in scripts[:10]:
-            js_resp = requests.get(f"https://alt.xyz{script_path}", headers=BROWSER_HEADERS, timeout=10)
-            js_match = re.search(r'["\']([A-Za-z0-9+/]{40,}={0,2}7FrB[A-Za-z0-9+/=]+)["\']', js_resp.text)
-            if js_match:
-                return js_match.group(1)
     except Exception as e:
-        print(f"Key auto-fetch note: {e}")
-    return FALLBACK_API_KEY
+        print(f"HTML key fetch error: {e}")
+
+    raise RuntimeError("Could not automatically fetch a fresh Typesense apiKey from Alt.")
 
 def load_seen():
     if os.path.exists(SEEN_FILE):
