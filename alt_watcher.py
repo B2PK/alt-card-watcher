@@ -9,12 +9,12 @@ TARGET_CARDS = []          # Optional: e.g. ["snorlax", "charizard", "lugia"] (l
 MAX_PRICE = None           # Optional: e.g. 500 to ignore cards over $500 (leave None for no limit)
 
 ALT_BROWSE_URL = (
-    "https://alt.xyz"
+    "https://alt.xyz" + chr(47) + "browse"
     "?category=POKEMON_CARDS"
     "&gradeKey=CGC-9"
-    "&year=1999&year=2000"
-    "&q=holo"
     "&sortBy=newest_first"
+    "&year=1999&year=2000"
+    "&query=holo"
 )
 
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC")
@@ -101,6 +101,13 @@ def check_alt():
         if cid and cid not in unique_docs:
             unique_docs[cid] = doc
 
+    # Print top 3 cards seen for easy verification in logs
+    for sample_doc in list(unique_docs.values())[:3]:
+        print(
+            f"Sample: {sample_doc.get('name')} | grade={sample_doc.get('gradeKey')} "
+            f"| year={sample_doc.get('year')} | variety={sample_doc.get('variety')}"
+        )
+
     for card_id, doc in reversed(list(unique_docs.items())):
         if card_id in seen_ids:
             continue
@@ -111,7 +118,6 @@ def check_alt():
         if is_first_run:
             continue
 
-        # --- STRICT FILTER CHECKS (Blocks featured/unrelated cards) ---
         category = str(doc.get("category", ""))
         grade_key = str(doc.get("gradeKey", ""))
         year = doc.get("year")
@@ -140,7 +146,7 @@ def check_alt():
         alt_value = doc.get("altValue")
         house = doc.get("auctionHouse") or "Alt"
         listing_type = doc.get("listingType", "")
-        listing_url = doc.get("url") or f"https://alt.xyz{doc.get('assetId', '')}"
+        listing_url = doc.get("url") or ("https://alt.xyz" + chr(47) + "asset" + chr(47) + str(doc.get("assetId", "")))
         images = doc.get("images", [])
         front_image = images[0].get("url") if images else None
 
