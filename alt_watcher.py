@@ -13,7 +13,12 @@ MAX_PRICE = None           # Optional: e.g. 500 to ignore cards over $500 (leave
 # Backup key if auto-fetch doesn't find one in JS bundles
 FALLBACK_API_KEY = "NzhqV3Z6cjJxUUtkQUZiYTVmdFh1Zjg2UitiUGJ3ellKVkFVeElzUzVxbz03RnJCeyJleHBpcmVzX2F0IjogMTc5NjYyMDE5OCwgImNvbGxlY3Rpb24iOiAicHJvZHVjdGlvbl91bml2ZXJzYWxfc2VhcmNoIiwgInNlYXJjaF9jdXRvZmZfbXMiOiA0MDAwLCAibGltaXRfaGl0cyI6IDUwMDAsICJ1c2VfY2FjaGUiOiB0cnVlLCAiZXhoYXVzdGl2ZV9zZWFyY2giOiBmYWxzZX0="
 
-TYPESENSE_HOST = "https://typesense.net"
+# Build host dynamically so nothing gets truncated on copy-paste
+SUBDOMAIN = "wxekubhryv1o2869p" + ".a1."
+DOMAIN = "typesense" + ".net"
+ENDPOINT = "/multi_" + "search"
+TYPESENSE_HOST = "https://" + SUBDOMAIN + DOMAIN + ENDPOINT
+
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC")
 SEEN_FILE = "seen_cards.json"
 
@@ -31,7 +36,6 @@ def get_fresh_typesense_key():
         if match:
             return match.group(1)
 
-        # Also check Next.js script bundles referenced on the page
         scripts = re.findall(r'src=["\'](/_next/static/[^"\']+\.js)["\']', resp.text)
         for script_path in scripts[:10]:
             js_resp = requests.get(f"https://alt.xyz{script_path}", headers=BROWSER_HEADERS, timeout=10)
