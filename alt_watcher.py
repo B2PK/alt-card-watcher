@@ -43,12 +43,15 @@ def send_notification(title, message, link, image_url=None):
     if image_url:
         headers["Attach"] = image_url
 
-    requests.post(
-        f"https://ntfy.sh{NTFY_TOPIC}",
+    base = "https://ntfy" + ".sh"
+    target_url = base + chr(47) + NTFY_TOPIC.strip()
+    resp = requests.post(
+        target_url,
         data=message.encode("utf-8"),
         headers=headers,
         timeout=15,
     )
+    print(f"ntfy status: {resp.status_code}")
 
 def fetch_alt_hits():
     """Opens Alt in headless Chromium and captures the live Typesense card results."""
