@@ -85,7 +85,7 @@ def fetch_alt_hits():
 def check_alt():
     seen_ids = load_seen()
     hits = fetch_alt_hits()
-    print(f"Fetched {len(hits)} listings from Alt.")
+    print(f"Fetched {len(hits)} raw listings from Alt.")
 
     if not hits:
         print("Warning: No hits captured on this run.")
@@ -111,15 +111,21 @@ def check_alt():
         if is_first_run:
             continue
 
+        # --- STRICT FILTER CHECKS (Blocks featured/unrelated cards) ---
+        category = str(doc.get("category", ""))
+        grade_key = str(doc.get("gradeKey", ""))
+        year = doc.get("year")
         name = doc.get("name", "Unknown Card")
         variety = str(doc.get("variety", "")).lower()
-        price = doc.get("price")
-        alt_value = doc.get("altValue")
-        house = doc.get("auctionHouse") or "Alt"
-        listing_type = doc.get("listingType", "")
-        listing_url = doc.get("url") or f"https://alt.xyz{doc.get('assetId', '')}"
-        images = doc.get("images", [])
-        front_image = images[0].get("url") if images else None
+
+        if category != "POKEMON_CARDS":
+            continue
+
+        if grade_key != "CGC-9":
+            continue
+
+        if year not in (1999, 2000, "1999", "2000"):
+            continue
 
         if ONLY_HOLOS and "holo" not in variety and "holo" not in name.lower():
             continue
@@ -127,8 +133,16 @@ def check_alt():
         if TARGET_CARDS and not any(t.lower() in name.lower() for t in TARGET_CARDS):
             continue
 
+        price = doc.get("price")
         if MAX_PRICE is not None and price is not None and float(price) > MAX_PRICE:
             continue
+
+        alt_value = doc.get("altValue")
+        house = doc.get("auctionHouse") or "Alt"
+        listing_type = doc.get("listingType", "")
+        listing_url = doc.get("url") or f"https://alt.xyz{doc.get('assetId', '')}"
+        images = doc.get("images", [])
+        front_image = images[0].get("url") if images else None
 
         price_str = f"${price:,.2f}" if isinstance(price, (int, float)) else "N/A"
         alt_str = f" | Alt Value: ${alt_value:,.2f}" if isinstance(alt_value, (int, float)) else ""
