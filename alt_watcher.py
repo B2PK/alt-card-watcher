@@ -1,86 +1,24 @@
 import json
 import os
-import re
-import time
 import requests
+from playwright.sync_api import sync_playwright
 
 # --- CONFIGURATION ---
-SEARCH_QUERY = "holo"      # Searches "holo" just like Alt's search box
-ONLY_HOLOS = True          # Ensures the card is actually a Holo
-TARGET_CARDS = []          # Optional: e.g. ["snorlax", "charizard"] (leave [] for ALL cards)
+ONLY_HOLOS = True          # True = only alerts when the card is a Holo
+TARGET_CARDS = []          # Optional: e.g. ["snorlax", "charizard", "lugia"] (leave [] for ALL cards)
 MAX_PRICE = None           # Optional: e.g. 500 to ignore cards over $500 (leave None for no limit)
 
-SUBDOMAIN = "wxekubhryv1o2869p" + ".a1."
-DOMAIN = "typesense" + ".net"
-ENDPOINT = "/multi_" + "search"
-TYPESENSE_HOST = "https://" + SUBDOMAIN + DOMAIN + ENDPOINT
+ALT_BROWSE_URL = (
+    "https://alt.xyz"
+    "?category=POKEMON_CARDS"
+    "&gradeKey=CGC-9"
+    "&year=1999&year=2000"
+    "&q=holo"
+    "&sortBy=newest_first"
+)
 
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC")
 SEEN_FILE = "seen_cards.json"
-
-BROWSER_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-    "Origin": "https://alt.xyz",
-    "Referer": "https://alt.xyz",
-}
-
-SEARCH_CONFIG_QUERY = """
-query SearchServiceConfig {
-  serviceConfig {
-    search {
-      universalSearch {
-        clientConfig {
-          apiKey
-        }
-        collectionName
-      }
-    }
-  }
-}
-"""
-
-def get_fresh_typesense_key():
-    """Fetches a fresh public Typesense apiKey via Alt's GraphQL API or SSR HTML."""
-    # Method 1: Query Alt's public GraphQL endpoint directly
-    for gql_url in ["https://alt.xyz", "https://alt.xyz"]:
-        try:
-            r = requests.post(
-                gql_url,
-                headers={**BROWSER_HEADERS, "Content-Type": "application/json"},
-                json={"operationName": "SearchServiceConfig", "variables": {}, "query": SEARCH_CONFIG_QUERY},
-                timeout=10,
-            )
-            if r.status_code == 200:
-                key = (
-                    r.json()
-                    .get("data", {})
-                    .get("serviceConfig", {})
-                    .get("search", {})
-                    .get("universalSearch", {})
-                    .get("clientConfig", {})
-                    .get("apiKey")
-                )
-                if key:
-                    print("Fetched fresh Typesense key via GraphQL.")
-                    return key
-        except Exception:
-            pass
-
-    # Method 2: Extract SSR-embedded "apiKey" from Alt's browse page HTML
-    try:
-        resp = requests.get("https://alt.xyz", headers=BROWSER_HEADERS, timeout=15)
-        # Match "apiKey":"..." near production_universal_search (handles escaped or unescaped quotes)
-        match = re.search(
-            r'apiKey\\?["\']\s*:\s*\\?["\']([A-Za-z0-9+/=%]{40,})\\?["\']',
-            resp.text,
-        )
-        if match:
-            print("Fetched fresh Typesense key via SSR HTML.")
-            return match.group(1)
-    except Exception as e:
-        print(f"HTML key fetch error: {e}")
-
-    raise RuntimeError("Could not automatically fetch a fresh Typesense apiKey from Alt.")
 
 def load_seen():
     if os.path.exists(SEEN_FILE):
@@ -112,38 +50,56 @@ def send_notification(title, message, link, image_url=None):
         timeout=15,
     )
 
+def fetch_alt_hits():
+    """Opens Alt in headless Chromium and captures the live Typesense card results."""
+    captured_hits = []
+
+    def handle_response(response):
+        if "multi_search" in response.url and response.status == 200:
+            try:
+                body = response.json()
+                for res in body.get("results", []):
+                    hits = res.get("hits", [])
+                    if hits:
+                        captured_hits.extend(hits)
+            except Exception:
+                pass
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        context = browser.new_context(
+            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        )
+        page = context.new_page()
+        page.on("response", handle_response)
+
+        page.goto(ALT_BROWSE_URL, wait_until="networkidle", timeout=45000)
+        page.wait_for_timeout(3000)
+        browser.close()
+
+    return captured_hits
+
 def check_alt():
     seen_ids = load_seen()
-    current_epoch = int(time.time())
-    api_key = get_fresh_typesense_key()
+    hits = fetch_alt_hits()
+    print(f"Fetched {len(hits)} listings from Alt.")
 
-    url = f"{TYPESENSE_HOST}?collection=production_universal_search&use_cache=true&x-typesense-api-key={api_key}"
+    if not hits:
+        print("Warning: No hits captured on this run.")
+        return
 
-    payload = {
-        "searches": [
-            {
-                "q": SEARCH_QUERY,
-                "preset": "timestamp_desc",
-                "page": 1,
-                "per_page": 50,
-                "filter_by": f"category:[POKEMON_CARDS]&&gradeKey:[CGC-9]&&year:[1999,2000]&&showResult:true&&expiresAtEpoch:>{current_epoch}",
-            }
-        ]
-    }
-
-    headers = {**BROWSER_HEADERS, "Content-Type": "text/plain;charset=UTF-8"}
-    response = requests.post(url, headers=headers, data=json.dumps(payload), timeout=15)
-    response.raise_for_status()
-    data = response.json()
-
-    hits = data.get("results", [{}])[0].get("hits", [])
     is_first_run = len(seen_ids) == 0
     new_found = False
 
-    for hit in reversed(hits):
+    unique_docs = {}
+    for hit in hits:
         doc = hit.get("document", {})
-        card_id = str(doc.get("id", ""))
-        if not card_id or card_id in seen_ids:
+        cid = str(doc.get("id", ""))
+        if cid and cid not in unique_docs:
+            unique_docs[cid] = doc
+
+    for card_id, doc in reversed(list(unique_docs.items())):
+        if card_id in seen_ids:
             continue
 
         seen_ids.add(card_id)
