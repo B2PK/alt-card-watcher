@@ -10,9 +10,10 @@ ONLY_HOLOS = True          # Ensures the card is actually a Holo
 TARGET_CARDS = []          # Optional: e.g. ["snorlax", "charizard"] (leave [] for ALL cards)
 MAX_PRICE = None           # Optional: e.g. 500 to ignore cards over $500 (leave None for no limit)
 
-# Backup key if auto-fetch ever fails
+# Backup key if auto-fetch doesn't find one in JS bundles
 FALLBACK_API_KEY = "NzhqV3Z6cjJxUUtkQUZiYTVmdFh1Zjg2UitiUGJ3ellKVkFVeElzUzVxbz03RnJCeyJleHBpcmVzX2F0IjogMTc5NjYyMDE5OCwgImNvbGxlY3Rpb24iOiAicHJvZHVjdGlvbl91bml2ZXJzYWxfc2VhcmNoIiwgInNlYXJjaF9jdXRvZmZfbXMiOiA0MDAwLCAibGltaXRfaGl0cyI6IDUwMDAsICJ1c2VfY2FjaGUiOiB0cnVlLCAiZXhoYXVzdGl2ZV9zZWFyY2giOiBmYWxzZX0="
 
+TYPESENSE_HOST = "https://typesense.net"
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC")
 SEEN_FILE = "seen_cards.json"
 
@@ -23,12 +24,20 @@ BROWSER_HEADERS = {
 }
 
 def get_fresh_typesense_key():
-    """Automatically grabs a fresh public search key from Alt's website."""
+    """Checks Alt's browse page and JS chunks for a fresh public Typesense search key."""
     try:
         resp = requests.get("https://alt.xyz", headers=BROWSER_HEADERS, timeout=15)
         match = re.search(r'x-typesense-api-key["\']?\s*[:=]\s*["\']([A-Za-z0-9+/=%]+)["\']', resp.text)
         if match:
             return match.group(1)
+
+        # Also check Next.js script bundles referenced on the page
+        scripts = re.findall(r'src=["\'](/_next/static/[^"\']+\.js)["\']', resp.text)
+        for script_path in scripts[:10]:
+            js_resp = requests.get(f"https://alt.xyz{script_path}", headers=BROWSER_HEADERS, timeout=10)
+            js_match = re.search(r'["\']([A-Za-z0-9+/]{40,}={0,2}7FrB[A-Za-z0-9+/=]+)["\']', js_resp.text)
+            if js_match:
+                return js_match.group(1)
     except Exception as e:
         print(f"Key auto-fetch note: {e}")
     return FALLBACK_API_KEY
@@ -68,10 +77,7 @@ def check_alt():
     current_epoch = int(time.time())
     api_key = get_fresh_typesense_key()
 
-    url = (
-        "https://typesense.net"
-        f"?collection=production_universal_search&use_cache=true&x-typesense-api-key={api_key}"
-    )
+    url = f"{TYPESENSE_HOST}?collection=production_universal_search&use_cache=true&x-typesense-api-key={api_key}"
 
     payload = {
         "searches": [
