@@ -2,8 +2,8 @@ name: Check Alt Listings
 
 on:
   schedule:
-    - cron: '*/5 13-23 * * *'
-    - cron: '*/5 0-3 * * *'
+    # Runs every 15 minutes at off-peak marks, 24/7
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
 
 permissions:
