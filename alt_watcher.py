@@ -100,7 +100,17 @@ def check_alt():
         cid = str(doc.get("id", ""))
         if cid and cid not in unique_docs:
             unique_docs[cid] = doc
+    DEBUG_IDS = {
+        "live_85966e4b-5704-432c-9ee9-f84c88657bec",
+        "live_c5d2e486-98fd-4d04-b854-2c148baa2c4a",
+        "live_41bc534d-05a3-43e2-bd07-87379493508c",
+        "live_7e01f61e-30a9-48ca-abd4-76a531c14145",
+    }
 
+    for card_id, doc in unique_docs.items():
+        if card_id in DEBUG_IDS:
+            print("MATCHED MISSING CARD:")
+            print(json.dumps(doc, indent=2, default=str))
     # Print top 3 cards seen for easy verification in logs
     for sample_doc in list(unique_docs.values())[:3]:
         print(
