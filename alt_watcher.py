@@ -122,10 +122,9 @@ def check_alt():
         if card_id in seen_ids:
             continue
 
-        seen_ids.add(card_id)
-        new_found = True
-
         if is_first_run:
+            seen_ids.add(card_id)
+            new_found = True
             continue
 
         category = str(doc.get("category", ""))
@@ -171,6 +170,8 @@ def check_alt():
             image_url=front_image,
         )
         print(f"Alert sent: {name} - {price_str} on {house}")
+        seen_ids.add(card_id)
+        new_found = True
 
     if new_found:
         save_seen(seen_ids)
