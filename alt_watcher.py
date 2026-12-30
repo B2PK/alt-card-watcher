@@ -54,11 +54,16 @@ def send_notification(title, message, link, image_url=None):
     print(f"ntfy status: {resp.status_code}")
 
 def fetch_alt_hits():
-    """Opens Alt in headless Chromium and captures the live Typesense card results."""
+    """Opens Alt in stealth headless Chromium and captures live search results."""
     captured_hits = []
+    seen_endpoints = []
 
     def handle_response(response):
-        if "multi_search" in response.url and response.status == 200:
+        url = response.url
+        if "typesense" in url or "search" in url or "graphql" in url:
+            seen_endpoints.append(f"{response.status} {url[:90]}")
+
+        if response.status == 200 and ("multi_search" in url or "typesense" in url):
             try:
                 body = response.json()
                 for res in body.get("results", []):
@@ -69,15 +74,32 @@ def fetch_alt_hits():
                 pass
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        context = browser.new_context(
-            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        browser = p.chromium.launch(
+            headless=True,
+            args=["--disable-blink-features=AutomationControlled"],
         )
+        context = browser.new_context(
+            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            viewport={"width": 1366, "height": 768},
+            locale="en-US",
+        )
+        # Hide automation flag so Cloudflare/bot protection lets the page load normally
+        context.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
+
         page = context.new_page()
         page.on("response", handle_response)
 
-        page.goto(ALT_BROWSE_URL, wait_until="networkidle", timeout=45000)
-        page.wait_for_timeout(3000)
+        try:
+            page.goto(ALT_BROWSE_URL, wait_until="domcontentloaded", timeout=45000)
+            # Wait specifically for search results to finish loading
+            page.wait_for_timeout(8000)
+        except Exception as e:
+            print(f"Navigation note: {e}")
+
+        if not captured_hits:
+            print(f"Debug page title: {page.title()}")
+            print(f"Debug endpoints seen: {seen_endpoints[:10]}")
+
         browser.close()
 
     return captured_hits
@@ -100,8 +122,7 @@ def check_alt():
         cid = str(doc.get("id", ""))
         if cid and cid not in unique_docs:
             unique_docs[cid] = doc
-  
-    # Print top 3 cards seen for easy verification in logs
+
     for sample_doc in list(unique_docs.values())[:3]:
         print(
             f"Sample: {sample_doc.get('name')} | grade={sample_doc.get('gradeKey')} "
@@ -112,9 +133,10 @@ def check_alt():
         if card_id in seen_ids:
             continue
 
+        seen_ids.add(card_id)
+        new_found = True
+
         if is_first_run:
-            seen_ids.add(card_id)
-            new_found = True
             continue
 
         category = str(doc.get("category", ""))
@@ -160,8 +182,6 @@ def check_alt():
             image_url=front_image,
         )
         print(f"Alert sent: {name} - {price_str} on {house}")
-        seen_ids.add(card_id)
-        new_found = True
 
     if new_found:
         save_seen(seen_ids)
