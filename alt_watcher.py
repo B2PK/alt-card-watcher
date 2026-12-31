@@ -1,5 +1,6 @@
 import json
 import os
+import time
 import requests
 from playwright.sync_api import sync_playwright
 
@@ -16,6 +17,11 @@ ALT_BROWSE_URL = (
     "&year=1999&year=2000"
     "&query=holo"
 )
+
+SUBDOMAIN = "wxekubhryv1o2869p" + ".a1."
+DOMAIN = "typesense" + ".net"
+ENDPOINT = chr(47) + "multi_" + "search"
+TYPESENSE_HOST = "https://" + SUBDOMAIN + DOMAIN + ENDPOINT
 
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC")
 SEEN_FILE = "seen_cards.json"
@@ -54,16 +60,34 @@ def send_notification(title, message, link, image_url=None):
     print(f"ntfy status: {resp.status_code}")
 
 def fetch_alt_hits():
-    """Opens Alt in stealth headless Chromium and captures live search results."""
+    """Opens Alt in headless Chrome, grabs the live SearchServiceConfig key (or hits), and queries Typesense."""
     captured_hits = []
-    seen_endpoints = []
+    fresh_api_key = []
 
     def handle_response(response):
         url = response.url
-        if "typesense" in url or "search" in url or "graphql" in url:
-            seen_endpoints.append(f"{response.status} {url[:90]}")
+        if response.status != 200:
+            return
 
-        if response.status == 200 and ("multi_search" in url or "typesense" in url):
+        # 1. Grab fresh Typesense key from SearchServiceConfig
+        if "SearchServiceConfig" in url:
+            try:
+                body = response.json()
+                key = (
+                    body.get("data", {})
+                    .get("serviceConfig", {})
+                    .get("search", {})
+                    .get("universalSearch", {})
+                    .get("clientConfig", {})
+                    .get("apiKey")
+                )
+                if key:
+                    fresh_api_key.append(key)
+            except Exception:
+                pass
+
+        # 2. Also capture any direct multi_search responses
+        if "multi_search" in url:
             try:
                 body = response.json()
                 for res in body.get("results", []):
@@ -83,7 +107,6 @@ def fetch_alt_hits():
             viewport={"width": 1366, "height": 768},
             locale="en-US",
         )
-        # Hide automation flag so Cloudflare/bot protection lets the page load normally
         context.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
 
         page = context.new_page()
@@ -91,18 +114,46 @@ def fetch_alt_hits():
 
         try:
             page.goto(ALT_BROWSE_URL, wait_until="domcontentloaded", timeout=45000)
-            # Wait specifically for search results to finish loading
-            page.wait_for_timeout(8000)
+            page.wait_for_timeout(5000)
+            # Scroll down slightly to trigger lazy-loaded search grid if needed
+            page.mouse.wheel(0, 600)
+            page.wait_for_timeout(4000)
         except Exception as e:
             print(f"Navigation note: {e}")
 
-        if not captured_hits:
-            print(f"Debug page title: {page.title()}")
-            print(f"Debug endpoints seen: {seen_endpoints[:10]}")
-
         browser.close()
 
-    return captured_hits
+    # If direct multi_search hits were captured, return them
+    if captured_hits:
+        return captured_hits
+
+    # Otherwise, use the fresh apiKey from SearchServiceConfig to query Typesense directly!
+    if fresh_api_key:
+        print("Using fresh SearchServiceConfig key to query Typesense directly...")
+        current_epoch = int(time.time())
+        ts_url = f"{TYPESENSE_HOST}?collection=production_universal_search&use_cache=true&x-typesense-api-key={fresh_api_key[0]}"
+        payload = {
+            "searches": [
+                {
+                    "q": "holo",
+                    "preset": "timestamp_desc",
+                    "page": 1,
+                    "per_page": 50,
+                    "filter_by": f"category:[POKEMON_CARDS]&&gradeKey:[CGC-9]&&year:[1999,2000]&&showResult:true&&expiresAtEpoch:>{current_epoch}",
+                }
+            ]
+        }
+        headers = {
+            "Content-Type": "text/plain;charset=UTF-8",
+            "Origin": "https://alt.xyz",
+            "Referer": "https://alt.xyz",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        }
+        r = requests.post(ts_url, headers=headers, data=json.dumps(payload), timeout=15)
+        r.raise_for_status()
+        return r.json().get("results", [{}])[0].get("hits", [])
+
+    return []
 
 def check_alt():
     seen_ids = load_seen()
